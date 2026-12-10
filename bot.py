@@ -1,17 +1,28 @@
 import os
 import discord
 from discord.ext import commands
+from discord import app_commands
 from datetime import datetime, timezone, timedelta
 from collections import defaultdict, deque
+
 # --- НАСТРОЙКИ ---
-TOKEN = os.getenv("DISCORD_TOKEN") 
-WELCOME_CHANNEL_ID = 1511258415169667103   # ID канала приветствия/прощания
-AUTO_ROLE_ID = 995430962785697833          # ID роли
+TOKEN = os.getenv("DISCORD_TOKEN")
+WELCOME_CHANNEL_ID = 1511258415169667103   # ID канала приветствия
+AUTO_ROLE_ID = 995430962785697833          # ID роли новичка (автороль)
+
+GUILD_ID = 995429412814200945              # ID твоего сервера
+TICKET_CATEGORY_ID = 123456789012345678    # <--- ВСТАВЬ ID КАТЕГОРИИ "ТИКЕТЫ"
+PANEL_CHANNEL_ID = 123456789012345678      # <--- ВСТАВЬ ID КАНАЛА ДЛЯ ПАНЕЛИ ТИКЕТОВ
+
+# --- НАСТРОЙКИ РОЛЕЙ ПО КНОПКАМ ---
+ROLE_ID_1 = 123456789012345678             # <--- ID ПЕРВОЙ РОЛИ (например, Rust)
+ROLE_ID_2 = 123456789012345678             # <--- ID ВТОРОЙ РОЛИ (например, CS2)
+ACCEPT_ROLE_ID = 123456789012345678        # <--- ID РОЛИ, КОТОРУЮ ВЫДАВАТЬ ПРИ ПРИНЯТИИ ЗАЯВКИ (Участник)
 
 # Настройки анти-спама
-SPAM_MESSAGES = 5      # Сколько сообщений подряд
-SPAM_SECONDS = 4       # За сколько секунд (теперь 4)
-MUTE_MINUTES = 10      # На сколько минут мьютить
+SPAM_MESSAGES = 5
+SPAM_SECONDS = 4
+MUTE_MINUTES = 10
 
 intents = discord.Intents.default()
 intents.members = True
@@ -20,60 +31,72 @@ intents.message_content = True
 bot = commands.Bot(command_prefix="!", intents=intents)
 spam_history = defaultdict(lambda: deque())
 
+# --- ТЕКСТ АНКЕТЫ ---
+ANKETA_TEXT = """1) Сколько лет? Ваше имя.
+2) Сколько часов?
+3) Желаемая роль в клане?
+4) В каких именно кланах играли?
+5) Ссылка на стим/батлметрикс профиль
+
+Опиши свой ответ одним сообщением ниже."""
+
 @bot.event
 async def on_ready():
-    print(f"✅ Бот {bot.user} онлайн и готов к работе!")
+    try:
+        bot.tree.copy_global_to(guild=discord.Object(id=GUILD_ID))
+        await bot.tree.sync(guild=discord.Object(id=GUILD_ID))
+        print(f"✅ Бот {bot.user} онлайн!")
+    except Exception as e:
+        print(f"Ошибка синхронизации команд: {e}")
 
-# --- ПРИВЕТСТВИЕ И АВТОРОЛЬ ---
+    # Автоматическая отправка панели тикетов
+    channel = bot.get_channel(PANEL_CHANNEL_ID)
+    if channel:
+        async for message in channel.history(limit=10):
+            if message.author == bot.user and message.components:
+                return # Панель уже есть
+
+        embed = discord.Embed(
+            title="📝 New Panel",
+            description=ANKETA_TEXT,
+            color=discord.Color.green()
+        )
+        embed.set_footer(text="Нажми кнопку ниже, чтобы создать тикет")
+        
+        await channel.send(embed=embed, view=TicketView())
+
+# --- ПРИВЕТСТВИЕ И ПРОЩАНИЕ ---
 @bot.event
 async def on_member_join(member: discord.Member):
     role = member.guild.get_role(AUTO_ROLE_ID)
     if role:
-        try:
-            await member.add_roles(role, reason="Автороль при входе")
-        except Exception as e:
-            print(f"Ошибка выдачи роли: {e}")
+        try: await member.add_roles(role, reason="Автороль")
+        except: pass
 
     channel = member.guild.get_channel(WELCOME_CHANNEL_ID)
     if channel:
-        embed = discord.Embed(
-            title=f"Добро пожаловать, {member.name}!",
-            description=f"Ты попал на сервер **{member.guild.name}**. Приятного общения!",
-            color=discord.Color.green()
-        )
+        embed = discord.Embed(title=f"Добро пожаловать, {member.name}!", description=f"Ты попал на сервер **{member.guild.name}**.", color=discord.Color.green())
         embed.set_thumbnail(url=member.display_avatar.url)
-        embed.timestamp = datetime.now(timezone.utc)
         await channel.send(content=member.mention, embed=embed)
 
-# --- ПРОЩАНИЕ (УХОД С СЕРВЕРА) ---
 @bot.event
 async def on_member_remove(member: discord.Member):
     channel = member.guild.get_channel(WELCOME_CHANNEL_ID)
     if channel:
-        embed = discord.Embed(
-            title=f"Прощай, {member.name}...",
-            description=f"Пользователь покинул наш сервер. Нас стало на одного меньше. 😢",
-            color=discord.Color.red()
-        )
+        embed = discord.Embed(title=f"Прощай, {member.name}...", description="Пользователь покинул наш сервер.", color=discord.Color.red())
         embed.set_thumbnail(url=member.display_avatar.url)
-        embed.timestamp = datetime.now(timezone.utc)
         await channel.send(embed=embed)
 
 # --- АНТИ-СПАМ ---
 @bot.event
 async def on_message(message: discord.Message):
-    if message.author.bot or not message.guild:
-        return
-
+    if message.author.bot or not message.guild: return
     member = message.author
-    if member.guild_permissions.administrator:
-        return
+    if member.guild_permissions.administrator: return
 
-    # Лимит сообщений
     now = datetime.now(timezone.utc)
     history = spam_history[member.id]
     history.append(now)
-
     while history and (now - history[0]).total_seconds() > SPAM_SECONDS:
         history.popleft()
 
@@ -83,10 +106,111 @@ async def on_message(message: discord.Message):
             await message.channel.purge(limit=SPAM_MESSAGES, check=lambda m: m.author == member)
             until = discord.utils.utcnow() + timedelta(minutes=MUTE_MINUTES)
             await member.timeout(until, reason="Антиспам")
-            await message.channel.send(f"🚫 {member.mention} замьючен на {MUTE_MINUTES} мин за флуд.", delete_after=10)
-        except Exception as e:
-            print(f"Ошибка анти-спама: {e}")
-
+            await message.channel.send(f"🚫 {member.mention} замьючен на {MUTE_MINUTES} мин.", delete_after=10)
+        except: pass
     await bot.process_commands(message)
 
+# --- СИСТЕМА ВЫДАЧИ РОЛЕЙ ПО КНОПКАМ ---
+class RoleButton(discord.ui.Button):
+    def __init__(self, role_id: int, label: str, emoji: str):
+        super().__init__(label=label, style=discord.ButtonStyle.primary, custom_id=f"role_{role_id}", emoji=emoji)
+        self.role_id = role_id
+
+    async def callback(self, interaction: discord.Interaction):
+        role = interaction.guild.get_role(self.role_id)
+        if not role:
+            await interaction.response.send_message("Ошибка: Роль не найдена на сервере.", ephemeral=True)
+            return
+        
+        if role in interaction.user.roles:
+            await interaction.user.remove_roles(role)
+            await interaction.response.send_message(f"Ты снял роль **{role.name}**.", ephemeral=True)
+        else:
+            await interaction.user.add_roles(role)
+            await interaction.response.send_message(f"Ты получил роль **{role.name}**!", ephemeral=True)
+
+class RoleView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+        self.add_item(RoleButton(ROLE_ID_1, "Играю в Rust", "🔫"))
+        self.add_item(RoleButton(ROLE_ID_2, "Играю в CS2", "💣"))
+
+@bot.tree.command(name="roles_panel", description="Создать панель для выдачи ролей по кнопкам")
+@app_commands.default_permissions(administrator=True)
+async def roles_panel(interaction: discord.Interaction):
+    embed = discord.Embed(
+        title="🎭 Выбери свои роли",
+        description="Нажми на кнопку ниже, чтобы получить или снять роль.",
+        color=discord.Color.gold()
+    )
+    await interaction.channel.send(embed=embed, view=RoleView())
+    await interaction.response.send_message("Панель ролей создана!", ephemeral=True)
+
+# --- СИСТЕМА ТИКЕТОВ ---
+class TicketView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="Создать тикет", style=discord.ButtonStyle.primary, emoji="📩", custom_id="ticket_create")
+    async def create_ticket(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = interaction.guild
+        existing_channel = discord.utils.get(guild.channels, name=f"тикет-{interaction.user.name.lower()}")
+        if existing_channel:
+            await interaction.response.send_message(f"У тебя уже есть тикет: {existing_channel.mention}", ephemeral=True)
+            return
+
+        overwrites = {
+            guild.default_role: discord.PermissionOverwrite(read_messages=False),
+            interaction.user: discord.PermissionOverwrite(read_messages=True, send_messages=True),
+            guild.me: discord.PermissionOverwrite(read_messages=True, send_messages=True)
+        }
+        
+        category = guild.get_channel(TICKET_CATEGORY_ID)
+        channel = await guild.create_text_channel(
+            name=f"тикет-{interaction.user.name}", 
+            overwrites=overwrites,
+            category=category
+        )
+        
+        embed = discord.Embed(
+            title="Заявка в клан",
+            description=ANKETA_TEXT,
+            color=discord.Color.green()
+        )
+        await channel.send(content=f"{interaction.user.mention}, заполни заявку ниже.", embed=embed, view=AdminTicketView(interaction.user.id))
+        await interaction.response.send_message(f"Тикет создан: {channel.mention}", ephemeral=True)
+
+class AdminTicketView(discord.ui.View):
+    def __init__(self, user_id: int):
+        super().__init__(timeout=None)
+        self.user_id = user_id
+
+    @discord.ui.button(label="Принять и выдать роль", style=discord.ButtonStyle.success, emoji="✅", custom_id="ticket_accept")
+    async def accept_ticket(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("Только администраторы могут принять заявку.", ephemeral=True)
+            return
+
+        # Выдаем роль
+        member = interaction.guild.get_member(self.user_id)
+        role = interaction.guild.get_role(ACCEPT_ROLE_ID)
+        if member and role:
+            await member.add_roles(role, reason="Заявка принята")
+            await interaction.response.send_message(f"✅ Заявка принята! Пользователю выдана роль **{role.name}**. Канал удалится через 5 секунд.", ephemeral=False)
+            await discord.utils.sleep_until(datetime.now(timezone.utc) + timedelta(seconds=5))
+            await interaction.channel.delete()
+        else:
+            await interaction.response.send_message("Ошибка: Не удалось найти пользователя или роль.", ephemeral=True)
+
+    @discord.ui.button(label="Отклонить", style=discord.ButtonStyle.danger, emoji="❌", custom_id="ticket_reject")
+    async def reject_ticket(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("Только администраторы могут отклонить заявку.", ephemeral=True)
+            return
+
+        await interaction.response.send_message("❌ Заявка отклонена. Канал удалится через 5 секунд...", ephemeral=False)
+        await discord.utils.sleep_until(datetime.now(timezone.utc) + timedelta(seconds=5))
+        await interaction.channel.delete()
+
+# --- ЗАПУСК ---
 bot.run(TOKEN)
