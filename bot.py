@@ -1,7 +1,6 @@
 import os
 import discord
 from discord.ext import commands
-from discord import app_commands
 from datetime import datetime, timezone, timedelta
 from collections import defaultdict, deque
 
@@ -11,13 +10,9 @@ WELCOME_CHANNEL_ID = 1511258415169667103   # ID канала приветств�
 AUTO_ROLE_ID = 995430962785697833          # ID роли новичка (автороль)
 
 GUILD_ID = 995429412814200945              # ID твоего сервера
-TICKET_CATEGORY_ID = 123456789012345678    # <--- ВСТАВЬ ID КАТЕГОРИИ "ТИКЕТЫ"
-PANEL_CHANNEL_ID = 123456789012345678      # <--- ВСТАВЬ ID КАНАЛА ДЛЯ ПАНЕЛИ ТИКЕТОВ
-
-# --- НАСТРОЙКИ РОЛЕЙ ПО КНОПКАМ ---
-ROLE_ID_1 = 123456789012345678             # <--- ID ПЕРВОЙ РОЛИ (например, Rust)
-ROLE_ID_2 = 123456789012345678             # <--- ID ВТОРОЙ РОЛИ (например, CS2)
-ACCEPT_ROLE_ID = 123456789012345678        # <--- ID РОЛИ, КОТОРУЮ ВЫДАВАТЬ ПРИ ПРИНЯТИИ ЗАЯВКИ (Участник)
+PANEL_CHANNEL_ID = 1508788307897618533     # ID канала с кнопкой тикетов
+TICKET_CATEGORY_ID = 1508788243900928100   # ID категории для создания тикетов
+ACCEPT_ROLE_ID = 1508787180586143794       # ID РОЛИ ДЛЯ ПРИНЯТИЯ ЗАЯВКИ
 
 # Настройки анти-спама
 SPAM_MESSAGES = 5
@@ -57,13 +52,14 @@ async def on_ready():
                 return # Панель уже есть
 
         embed = discord.Embed(
-            title="📝 New Panel",
+            title="📝 Заявка в клан",
             description=ANKETA_TEXT,
             color=discord.Color.green()
         )
         embed.set_footer(text="Нажми кнопку ниже, чтобы создать тикет")
         
         await channel.send(embed=embed, view=TicketView())
+        print("✅ Панель тикетов отправлена!")
 
 # --- ПРИВЕТСТВИЕ И ПРОЩАНИЕ ---
 @bot.event
@@ -110,40 +106,6 @@ async def on_message(message: discord.Message):
         except: pass
     await bot.process_commands(message)
 
-# --- СИСТЕМА ВЫДАЧИ РОЛЕЙ ПО КНОПКАМ ---
-class RoleButton(discord.ui.Button):
-    def __init__(self, role_id: int, label: str, emoji: str):
-        super().__init__(label=label, style=discord.ButtonStyle.primary, custom_id=f"role_{role_id}", emoji=emoji)
-        self.role_id = role_id
-
-    async def callback(self, interaction: discord.Interaction):
-        role = interaction.guild.get_role(self.role_id)
-        if not role:
-            await interaction.response.send_message("Ошибка: Роль не найдена на сервере.", ephemeral=True)
-            return
-        
-        if role in interaction.user.roles:
-            await interaction.user.remove_roles(role)
-            await interaction.response.send_message(f"Ты снял роль **{role.name}**.", ephemeral=True)
-        else:
-            await interaction.user.add_roles(role)
-            await interaction.response.send_message(f"Ты получил роль **{role.name}**!", ephemeral=True)
-
-class RoleView(discord.ui.View):
-    def __init__(self):
-        super().__init__(timeout=None)
-        self.add_item(RoleButton(1508787180586143794, "Игрок клана ", "🔫"))
-@bot.tree.command(name="roles_panel", description="Создать панель для выдачи ролей по кнопкам")
-@app_commands.default_permissions(administrator=True)
-async def roles_panel(interaction: discord.Interaction):
-    embed = discord.Embed(
-        title="🎭 Выбери свои роли",
-        description="Нажми на кнопку ниже, чтобы получить или снять роль.",
-        color=discord.Color.gold()
-    )
-    await interaction.channel.send(embed=embed, view=RoleView())
-    await interaction.response.send_message("Панель ролей создана!", ephemeral=True)
-
 # --- СИСТЕМА ТИКЕТОВ ---
 class TicketView(discord.ui.View):
     def __init__(self):
@@ -189,7 +151,6 @@ class AdminTicketView(discord.ui.View):
             await interaction.response.send_message("Только администраторы могут принять заявку.", ephemeral=True)
             return
 
-        # Выдаем роль
         member = interaction.guild.get_member(self.user_id)
         role = interaction.guild.get_role(ACCEPT_ROLE_ID)
         if member and role:
