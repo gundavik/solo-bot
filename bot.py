@@ -132,9 +132,7 @@ class RoleButton(discord.ui.Button):
 class RoleView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
-        self.add_item(RoleButton(ROLE_ID_1, "Играю в Rust", "🔫"))
-        self.add_item(RoleButton(ROLE_ID_2, "Играю в CS2", "💣"))
-
+        self.add_item(RoleButton(1508787180586143794, "Игрок клана ", "🔫"))
 @bot.tree.command(name="roles_panel", description="Создать панель для выдачи ролей по кнопкам")
 @app_commands.default_permissions(administrator=True)
 async def roles_panel(interaction: discord.Interaction):
