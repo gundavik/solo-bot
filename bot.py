@@ -1,6 +1,7 @@
 import os
 import discord
 from discord.ext import commands
+from discord import app_commands
 from datetime import datetime, timezone, timedelta
 from collections import defaultdict, deque
 
@@ -10,9 +11,14 @@ WELCOME_CHANNEL_ID = 1511258415169667103   # ID канала приветств�
 AUTO_ROLE_ID = 995430962785697833          # ID роли новичка (автороль)
 
 GUILD_ID = 995429412814200945              # ID твоего сервера
-PANEL_CHANNEL_ID = 1508788307897618533     # ID канала с кнопкой тикетов
-TICKET_CATEGORY_ID = 1508788243900928100   # ID категории для создания тикетов
-ACCEPT_ROLE_ID = 1508787180586143794       # ID РОЛИ ДЛЯ ПРИНЯТИЯ ЗАЯВКИ
+TICKET_CATEGORY_ID = 123456789012345678    # <--- ВСТАВЬ ID КАТЕГОРИИ "ТИКЕТЫ" (куда будут падать заявки)
+PANEL_CHANNEL_ID = 123456789012345678      # <--- ВСТАВЬ ID КАНАЛА ДЛЯ ПАНЕЛИ (где будет кнопка)
+STAFF_ROLE_ID = 1564623263433494679        # <--- ТВОЙ ID РОЛИ (уже вставлен)
+
+# --- НАСТРОЙКИ РОЛЕЙ ПО КНОПКАМ ---
+ROLE_ID_1 = 123456789012345678             # <--- ID ПЕРВОЙ РОЛИ (например, Rust)
+ROLE_ID_2 = 123456789012345678             # <--- ID ВТОРОЙ РОЛИ (например, CS2)
+ACCEPT_ROLE_ID = 123456789012345678        # <--- ID РОЛИ, КОТОРУЮ ВЫДАВАТЬ ПРИ ПРИНЯТИИ
 
 # Настройки анти-спама
 SPAM_MESSAGES = 5
@@ -49,10 +55,10 @@ async def on_ready():
     if channel:
         async for message in channel.history(limit=10):
             if message.author == bot.user and message.components:
-                return # Панель уже есть
+                return
 
         embed = discord.Embed(
-            title="📝 Заявка в клан",
+            title="📝 New Panel",
             description=ANKETA_TEXT,
             color=discord.Color.green()
         )
@@ -106,6 +112,42 @@ async def on_message(message: discord.Message):
         except: pass
     await bot.process_commands(message)
 
+# --- СИСТЕМА ВЫДАЧИ РОЛЕЙ ПО КНОПКАМ ---
+class RoleButton(discord.ui.Button):
+    def __init__(self, role_id: int, label: str, emoji: str):
+        super().__init__(label=label, style=discord.ButtonStyle.primary, custom_id=f"role_{role_id}", emoji=emoji)
+        self.role_id = role_id
+
+    async def callback(self, interaction: discord.Interaction):
+        role = interaction.guild.get_role(self.role_id)
+        if not role:
+            await interaction.response.send_message("Ошибка: Роль не найдена.", ephemeral=True)
+            return
+        
+        if role in interaction.user.roles:
+            await interaction.user.remove_roles(role)
+            await interaction.response.send_message(f"Ты снял роль **{role.name}**.", ephemeral=True)
+        else:
+            await interaction.user.add_roles(role)
+            await interaction.response.send_message(f"Ты получил роль **{role.name}**!", ephemeral=True)
+
+class RoleView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+        self.add_item(RoleButton(ROLE_ID_1, "Играю в Rust", "🔫"))
+        self.add_item(RoleButton(ROLE_ID_2, "Играю в CS2", "💣"))
+
+@bot.tree.command(name="roles_panel", description="Создать панель для выдачи ролей по кнопкам")
+@app_commands.default_permissions(administrator=True)
+async def roles_panel(interaction: discord.Interaction):
+    embed = discord.Embed(
+        title="🎭 Выбери свои роли",
+        description="Нажми на кнопку ниже, чтобы получить или снять роль.",
+        color=discord.Color.gold()
+    )
+    await interaction.channel.send(embed=embed, view=RoleView())
+    await interaction.response.send_message("Панель ролей создана!", ephemeral=True)
+
 # --- СИСТЕМА ТИКЕТОВ ---
 class TicketView(discord.ui.View):
     def __init__(self):
@@ -119,12 +161,18 @@ class TicketView(discord.ui.View):
             await interaction.response.send_message(f"У тебя уже есть тикет: {existing_channel.mention}", ephemeral=True)
             return
 
+        # Даем доступ админам (STAFF_ROLE_ID)
+        staff_role = guild.get_role(STAFF_ROLE_ID)
+        
         overwrites = {
             guild.default_role: discord.PermissionOverwrite(read_messages=False),
             interaction.user: discord.PermissionOverwrite(read_messages=True, send_messages=True),
             guild.me: discord.PermissionOverwrite(read_messages=True, send_messages=True)
         }
         
+        if staff_role:
+            overwrites[staff_role] = discord.PermissionOverwrite(read_messages=True, send_messages=True)
+
         category = guild.get_channel(TICKET_CATEGORY_ID)
         channel = await guild.create_text_channel(
             name=f"тикет-{interaction.user.name}", 
@@ -147,8 +195,9 @@ class AdminTicketView(discord.ui.View):
 
     @discord.ui.button(label="Принять и выдать роль", style=discord.ButtonStyle.success, emoji="✅", custom_id="ticket_accept")
     async def accept_ticket(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not interaction.user.guild_permissions.administrator:
-            await interaction.response.send_message("Только администраторы могут принять заявку.", ephemeral=True)
+        # Проверка, что у человека есть роль STAFF_ROLE_ID или он админ
+        if not (interaction.user.guild_permissions.administrator or any(role.id == STAFF_ROLE_ID for role in interaction.user.roles)):
+            await interaction.response.send_message("Только персонал может принять заявку.", ephemeral=True)
             return
 
         member = interaction.guild.get_member(self.user_id)
@@ -163,8 +212,8 @@ class AdminTicketView(discord.ui.View):
 
     @discord.ui.button(label="Отклонить", style=discord.ButtonStyle.danger, emoji="❌", custom_id="ticket_reject")
     async def reject_ticket(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not interaction.user.guild_permissions.administrator:
-            await interaction.response.send_message("Только администраторы могут отклонить заявку.", ephemeral=True)
+        if not (interaction.user.guild_permissions.administrator or any(role.id == STAFF_ROLE_ID for role in interaction.user.roles)):
+            await interaction.response.send_message("Только персонал может отклонить заявку.", ephemeral=True)
             return
 
         await interaction.response.send_message("❌ Заявка отклонена. Канал удалится через 5 секунд...", ephemeral=False)
