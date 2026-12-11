@@ -9,8 +9,8 @@ import xml.etree.ElementTree as ET
 
 # ==================== НАСТРОЙКИ ====================
 GUILD_ID = 995429412814200945              # ID твоего сервера
-TICKET_CATEGORY_ID = int(os.getenv("TICKET_CATEGORY_ID", 0))
-PANEL_CHANNEL_ID = int(os.getenv("PANEL_CHANNEL_ID", 0))
+TICKET_CATEGORY_ID = int(os.getenv("TICKET_CATEGORY_ID", 1508788243900928100))
+PANEL_CHANNEL_ID = int(os.getenv("PANEL_CHANNEL_ID", 1508788307897618533))
 WELCOME_CHANNEL_ID = int(os.getenv("WELCOME_CHANNEL_ID", 1511258415169667103))
 AUTO_ROLE_ID = int(os.getenv("AUTO_ROLE_ID", 995430962785697833))
 
