@@ -6,23 +6,27 @@ from datetime import datetime, timezone, timedelta
 from collections import defaultdict, deque
 import aiohttp
 import xml.etree.ElementTree as ET
+import re
+import urllib.parse
 
 # ==================== НАСТРОЙКИ ====================
 GUILD_ID = 995429412814200945              # ID твоего сервера
-TICKET_CATEGORY_ID = int(os.getenv("TICKET_CATEGORY_ID", 1508788243900928100))
-PANEL_CHANNEL_ID = int(os.getenv("PANEL_CHANNEL_ID", 1508788307897618533))
-WELCOME_CHANNEL_ID = int(os.getenv("WELCOME_CHANNEL_ID", 1511258415169667103))
-AUTO_ROLE_ID = int(os.getenv("AUTO_ROLE_ID", 995430962785697833))
 
-# --- НАСТРОЙКИ РОЛЕЙ ---
-ROLE_ID_1 = 1508787180586143794
-ROLE_ID_2 = 123456789012345678             # ЗАМЕНИ НА СВОЙ ID
-ACCEPT_ROLE_ID = 123456789012345678        # ЗАМЕНИ НА СВОЙ ID
+# Переменные берутся из настроек хостинга
+TICKET_CATEGORY_ID = int(os.getenv("TICKET_CATEGORY_ID", 0))
+PANEL_CHANNEL_ID = int(os.getenv("PANEL_CHANNEL_ID", 0))
+WELCOME_CHANNEL_ID = int(os.getenv("WELCOME_CHANNEL_ID", 0))
+AUTO_ROLE_ID = int(os.getenv("AUTO_ROLE_ID", 0))
+NEWS_CHANNEL_ID = int(os.getenv("NEWS_CHANNEL_ID", 0))
+
+# --- НАСТРОЙКИ РОЛЕЙ ПО КНОПКАМ ---
+ROLE_ID_1 = 1508787180586143794            # ID первой роли
+ROLE_ID_2 = 123456789012345678             # ЗАМЕНИ НА СВОЙ ID (вторая роль)
+ACCEPT_ROLE_ID = 123456789012345678        # ЗАМЕНИ НА СВОЙ ID (роль при принятии заявки)
 
 # --- НАСТРОЙКИ НОВОСТЕЙ ---
-NEWS_CHANNEL_ID = int(os.getenv("NEWS_CHANNEL_ID", 0)) # Канал для новостей
-RSS_URL = "https://rust.facepunch.com/rss/blog/"
-last_news_guid = None # Храним ID последней новости
+RSS_URL = "https://store.steampowered.com/feeds/news/app/252490/?cc=RU&l=english&snr=1_2108_9__2107" # Берем англ, чтобы перевести
+last_news_guid = None 
 
 # Настройки анти-спама
 SPAM_MESSAGES = 5
@@ -36,12 +40,32 @@ intents.message_content = True
 bot = commands.Bot(command_prefix="!", intents=intents)
 spam_history = defaultdict(lambda: deque())
 
+# --- ФУНКЦИЯ ПЕРЕВОДА ---
+async def translate_text(text: str) -> str:
+    """Переводит текст на русский через бесплатный API Google."""
+    if not text or not text.strip():
+        return text
+    try:
+        url = f"https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ru&dt=t&q={urllib.parse.quote(text)}"
+        async with aiohttp.ClientSession() as session:
+            async with session.get(url) as resp:
+                if resp.status == 200:
+                    data = await resp.json()
+                    # Google возвращает сложный массив, собираем из него текст
+                    translated = "".join([item[0] for item in data[0]])
+                    return translated
+    except Exception as e:
+        print(f"Ошибка перевода: {e}")
+    return text # Если не удалось, возвращаем оригинал
+
 # Текст анкеты
 ANKETA_TEXT = """1) Сколько лет? Ваше имя.
 2) Сколько часов?
 3) Желаемая роль в клане?
 4) В каких именно кланах играли?
-5) Ссылка на стим/батлметрикс профиль"""
+5) Ссылка на стим/батлметрикс профиль
+
+Опиши свой ответ ниже."""
 
 @bot.event
 async def on_ready():
@@ -49,7 +73,7 @@ async def on_ready():
     try:
         bot.tree.copy_global_to(guild=discord.Object(id=GUILD_ID))
         await bot.tree.sync(guild=discord.Object(id=GUILD_ID))
-        print("✅ Команды синхронизированы!")
+        print("✅ Слэш-команды синхронизированы!")
     except Exception as e:
         print(f"❌ Ошибка синхронизации: {e}")
 
@@ -61,13 +85,13 @@ async def on_ready():
     if PANEL_CHANNEL_ID != 0:
         channel = bot.get_channel(PANEL_CHANNEL_ID)
         if channel:
-            async for message in channel.history(limit=10):
+            async for message in channel.history(limit=20):
                 if message.author == bot.user and message.components:
                     return 
             embed = discord.Embed(title="📝 Подать заявку в клан", description=ANKETA_TEXT, color=discord.Color.green())
             await channel.send(embed=embed, view=TicketView())
 
-# --- ФОНОВАЯ ЗАДАЧА: ПАРСИНГ НОВОСТЕЙ ---
+# --- ФОНОВАЯ ЗАДАЧА: ПАРСИНГ И ПЕРЕВОД НОВОСТЕЙ ---
 @tasks.loop(minutes=30)
 async def check_rust_news():
     global last_news_guid
@@ -97,23 +121,26 @@ async def check_rust_news():
         link = latest_item.find("link").text
         description = latest_item.find("description").text
         
-        # Если мы уже видели эту новость, ничего не делаем
         if guid == last_news_guid:
             return
 
-        last_news_guid = guid # Запоминаем новую новость
+        last_news_guid = guid 
 
-        # Чистим описание от HTML-тегов (грубо, но работает)
-        import re
+        # Чистим HTML
         clean_desc = re.sub('<[^<]+?>', '', description)[:300] + "..."
 
+        # ПЕРЕВОДИМ ТЕКСТ
+        print(f"Перевод новости: {title}")
+        translated_title = await translate_text(title)
+        translated_desc = await translate_text(clean_desc)
+
         embed = discord.Embed(
-            title=f"📰 {title}",
-            description=clean_desc,
+            title=f"📰 {translated_title}",
+            description=translated_desc,
             url=link,
             color=discord.Color.orange()
         )
-        embed.set_footer(text="Rust • Официальные новости")
+        embed.set_footer(text="Rust • Steam Новости (Перевод)")
         
         await channel.send(embed=embed)
 
@@ -123,23 +150,26 @@ async def check_rust_news():
 # --- ПРИВЕТСТВИЕ И ПРОЩАНИЕ ---
 @bot.event
 async def on_member_join(member: discord.Member):
-    role = member.guild.get_role(AUTO_ROLE_ID)
-    if role:
-        try: await member.add_roles(role, reason="Автороль")
-        except: pass
-    channel = member.guild.get_channel(WELCOME_CHANNEL_ID)
-    if channel:
-        embed = discord.Embed(title=f"Добро пожаловать, {member.name}!", description=f"Ты попал на сервер **{member.guild.name}**.", color=discord.Color.green())
-        embed.set_thumbnail(url=member.display_avatar.url)
-        await channel.send(content=member.mention, embed=embed)
+    if AUTO_ROLE_ID != 0:
+        role = member.guild.get_role(AUTO_ROLE_ID)
+        if role:
+            try: await member.add_roles(role, reason="Автороль")
+            except: pass
+    if WELCOME_CHANNEL_ID != 0:
+        channel = member.guild.get_channel(WELCOME_CHANNEL_ID)
+        if channel:
+            embed = discord.Embed(title=f"Добро пожаловать, {member.name}!", description=f"Ты попал на сервер **{member.guild.name}**.", color=discord.Color.green())
+            embed.set_thumbnail(url=member.display_avatar.url)
+            await channel.send(content=member.mention, embed=embed)
 
 @bot.event
 async def on_member_remove(member: discord.Member):
-    channel = member.guild.get_channel(WELCOME_CHANNEL_ID)
-    if channel:
-        embed = discord.Embed(title=f"Прощай, {member.name}...", description="Пользователь покинул наш сервер.", color=discord.Color.red())
-        embed.set_thumbnail(url=member.display_avatar.url)
-        await channel.send(embed=embed)
+    if WELCOME_CHANNEL_ID != 0:
+        channel = member.guild.get_channel(WELCOME_CHANNEL_ID)
+        if channel:
+            embed = discord.Embed(title=f"Прощай, {member.name}...", description="Пользователь покинул наш сервер.", color=discord.Color.red())
+            embed.set_thumbnail(url=member.display_avatar.url)
+            await channel.send(embed=embed)
 
 # --- АНТИ-СПАМ ---
 @bot.event
@@ -254,4 +284,4 @@ TOKEN = os.getenv("DISCORD_TOKEN")
 if TOKEN:
     bot.run(TOKEN)
 else:
-    print("❌ Ошибка: Токен не найден!")
+    print("❌ Ошибка: Токен не найден в переменных окружения!")
